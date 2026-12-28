@@ -26,7 +26,7 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
 .row2{display:flex;gap:9px}.row2>div{flex:1}
 .hint{font-size:12px;color:var(--muted);margin-top:6px}
 .btn{width:100%;border:0;border-radius:11px;padding:13px;font-size:16px;font-weight:700;color:#fff;background:var(--green)}
-.btn.sec{background:var(--navy)}.btn.ghost{background:#eee;color:#333}
+.btn.sec{background:var(--navy)}.btn.ghost{background:#eee;color:#333}.btn.danger{background:#f6e0dd;color:var(--red)}
 .seg{display:flex;gap:8px;margin-top:4px}
 .seg button{flex:1;padding:11px;border-radius:10px;border:2px solid #d9d4c6;background:#fff;font-weight:700;font-size:15px;color:var(--muted)}
 .seg button.on{border-color:var(--navy);background:var(--navy);color:#fff}
@@ -47,12 +47,15 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
 .mini{flex:1;border:0;border-radius:9px;padding:9px;font-weight:700;font-size:13px;color:#fff}
 .mini.remind{background:var(--gold);color:#3a2e00}.mini.coll{background:var(--green)}.mini.stmt{background:var(--navy)}
 .bignum{font-size:26px;font-weight:800;color:var(--red)}
+.subfig{font-size:13px;color:var(--green);margin-top:6px;font-weight:600}
 .warn{display:none;background:#fdecea;color:var(--red);border:1px solid #f5c6c2;border-radius:9px;padding:9px 11px;font-size:12.5px;margin-bottom:9px;line-height:1.35}
 .stats{display:flex;gap:9px}
 .stat{flex:1;background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px;text-align:center}
 .stat .n{font-size:17px;font-weight:800;color:var(--navy);line-height:1.1}
 .stat .l{font-size:11px;color:var(--muted);margin-top:4px}
 .stat.ost .n{color:var(--red)}.stat.sup .n{color:var(--green)}
+.barwrap{height:13px;background:#eceff4;border-radius:8px;overflow:hidden;margin-top:10px}
+.barfill{height:100%;width:0%;background:linear-gradient(90deg,var(--green),var(--gold));border-radius:8px;transition:width .3s}
 .bdg{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px}
 .bdg.full{background:#e6f4ea;color:#1E8449}.bdg.part{background:#fff4d6;color:#8a6d00}.bdg.pend{background:#eef0f4;color:#555}
 </style>
@@ -124,6 +127,18 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
     <input id="sman2" placeholder="Enter your name"/>
     <div class="hint">This device is yours - the orders you send are tracked below. Set your name once.</div>
     <button class="btn ghost" id="switchSm" style="margin-top:10px">Switch / clear salesman</button>
+    <button class="btn danger" id="clrData" style="margin-top:8px">Clear practice data</button>
+  </div>
+  <div class="card">
+    <h2>Target vs orders</h2>
+    <label>Monthly target (TZS)</label>
+    <input id="tgt" type="number" inputmode="decimal" placeholder="e.g. 5000000"/>
+    <div class="stats" style="margin-top:9px">
+      <div class="stat"><div class="n" id="msMonth">TZS 0</div><div class="l">Orders this month</div></div>
+      <div class="stat"><div class="n" id="msTarget">TZS 0</div><div class="l">Target</div></div>
+    </div>
+    <div class="barwrap"><div class="barfill" id="msBar"></div></div>
+    <div class="hint" id="msPct">Set a monthly target above to track progress</div>
   </div>
   <div class="card">
     <h2>My performance</h2>
@@ -133,7 +148,7 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
     </div>
     <div class="stats" style="margin-top:9px">
       <div class="stat sup"><div class="n" id="msSupplied">TZS 0</div><div class="l">Supplied (from Tally)</div></div>
-      <div class="stat ost"><div class="n" id="msOst">TZS 0</div><div class="l">Outstanding (see Collections)</div></div>
+      <div class="stat ost"><div class="n" id="msOst">TZS 0</div><div class="l">Outstanding</div></div>
     </div>
     <div class="hint">"Ordered" is what you booked; "Supplied" is what was actually dispatched. Import the Tally order-status file to update supplied/pending.</div>
     <button class="btn sec" id="impStatusBtn" style="margin-top:10px">Import order status (CSV)</button>
@@ -149,6 +164,7 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
   <div class="card">
     <h2>Total outstanding</h2>
     <div class="bignum" id="ostTotal">TZS 0</div>
+    <div id="ostCollected" class="subfig" style="display:none"></div>
     <div class="hint">Running balance = opening (imported) + credit orders booked - payments recorded. Import your Tally opening balances to start accurate.</div>
     <button class="btn sec" id="impBtn" style="margin-top:10px">Import outstanding (CSV)</button>
     <input id="impFile" type="file" accept=".csv,.txt" style="display:none"/>
@@ -611,6 +627,7 @@ let custprices=JSON.parse(LS.getItem('svl_custprices')||'{}');
 let ledger=JSON.parse(LS.getItem('svl_ledger')||'{}');
 let orders=JSON.parse(LS.getItem('svl_orders')||'[]');
 let fulfil=JSON.parse(LS.getItem('svl_fulfil')||'{}');
+let target=parseFloat(LS.getItem('svl_target')||'0')||0;
 let order=JSON.parse(LS.getItem('svl_draft')||'[]');
 let salesman=LS.getItem('svl_salesman')||'';
 let orderType=LS.getItem('svl_ordertype')||'Credit';
@@ -681,7 +698,7 @@ function makeStatementPDF(name){const doc=newDoc();const W=doc.internal.pageSize
 
 /* ---------------- collections view ---------------- */
 function outstandingList(){const names=new Set();customers.forEach(c=>names.add(c.name));Object.keys(ledger).forEach(k=>{if(!custByName(k))names.add(k);});const arr=[];names.forEach(n=>{const b=balanceOf(n);if(b>0.005)arr.push({name:n,bal:b,days:oldestDays(n)});});arr.sort((a,b)=>b.bal-a.bal);return arr;}
-function renderCollections(){$('ostTotal').textContent='TZS '+fmt(totalOutstanding());const f=norm($('ostFilter').value);const box=$('ostList');box.innerHTML='';const list=outstandingList().filter(x=>!f||norm(x.name).includes(f));if(!list.length){box.innerHTML='<div class="empty">No confirmed outstanding. Import your Tally outstanding file to load balances.</div>';return;}list.forEach(x=>{const c=custByName(x.name)||{};const over=x.days!=null?(' &middot; '+x.days+' days'):'';const prow='';const row=document.createElement('div');row.className='ost';row.innerHTML='<div class="osth"><div><b>'+x.name+'</b><div class="meta">'+(c.loc||'')+over+'</div>'+prow+'</div><div class="bal">TZS '+fmt(x.bal)+'</div></div><div class="acts"><button class="mini remind">Remind</button><button class="mini coll">Collect</button><button class="mini stmt">Statement</button></div>';row.querySelector('.remind').onclick=()=>remind(x.name);row.querySelector('.coll').onclick=()=>collect(x.name);row.querySelector('.stmt').onclick=()=>sendStatement(x.name);box.appendChild(row);});}
+function renderCollections(){$('ostTotal').textContent='TZS '+fmt(totalOutstanding());var _tc=totalPayments();var _ce=$('ostCollected');if(_ce){if(_tc>0.005){_ce.style.display='';_ce.innerHTML='Payments recorded (deducted): <b>TZS '+fmt(_tc)+'</b>';}else{_ce.style.display='none';}}const f=norm($('ostFilter').value);const box=$('ostList');box.innerHTML='';const list=outstandingList().filter(x=>!f||norm(x.name).includes(f));if(!list.length){box.innerHTML='<div class="empty">No confirmed outstanding. Import your Tally outstanding file to load balances.</div>';return;}list.forEach(x=>{const c=custByName(x.name)||{};const over=x.days!=null?(' &middot; '+x.days+' days'):'';const prow='';const row=document.createElement('div');row.className='ost';row.innerHTML='<div class="osth"><div><b>'+x.name+'</b><div class="meta">'+(c.loc||'')+over+'</div>'+prow+'</div><div class="bal">TZS '+fmt(x.bal)+'</div></div><div class="acts"><button class="mini remind">Remind</button><button class="mini coll">Collect</button><button class="mini stmt">Statement</button></div>';row.querySelector('.remind').onclick=()=>remind(x.name);row.querySelector('.coll').onclick=()=>collect(x.name);row.querySelector('.stmt').onclick=()=>sendStatement(x.name);box.appendChild(row);});}
 function remind(name){const c=custByName(name)||{};const bal=balanceOf(name);const msg='*WINNER PAINTS* - Payment Reminder\n'+COTAG+'\n\nDear '+name+',\nOur records show an outstanding balance of *TZS '+fmt(bal)+'* on your account with Winner Paints.\nKindly arrange payment at your earliest convenience.\n\nAsante sana / Thank you.';const num=waNum(c.mobile);const url='https://wa.me/'+(num?num:'')+'?text='+encodeURIComponent(msg);window.open(url,'_blank');}
 function collect(name){name=(name||'').trim();if(!name){alert('Pick a customer first');return;}ensureCust(name);const amt=parseFloat((prompt('Record payment from '+name+'\nAmount received (TZS):','')||'').replace(/[^\d.]/g,''));if(!(amt>0))return;let method=((prompt('Payment method? (Cash / M-Pesa / Cheque / Bank)','M-Pesa')||'').trim())||'Cash';let ref=(prompt('Reference (M-Pesa code / cheque no / deposit slip) - optional:','')||'').trim();let dt=(prompt('Payment date (YYYY-MM-DD):',todayISO())||'').trim()||todayISO();addEntry(name,{date:dt,type:'payment',ref:ref||('RCPT-'+Date.now().toString().slice(-6)),amount:amt,method,note:'Payment ('+method+')',src:'app'});renderCollections();updateOstNote();const c=custByName(name)||{};const bal=balanceOf(name);if(confirm('Payment of TZS '+fmt(amt)+' ('+method+') recorded.\nRemaining balance: TZS '+fmt(bal)+'.\nSend a WhatsApp receipt to '+name+'?')){const msg='*WINNER PAINTS* - Payment Receipt\n'+COTAG+'\n\nDear '+name+',\nWe acknowledge receipt of *TZS '+fmt(amt)+'* via '+method+(ref?(' (Ref: '+ref+')'):'')+' on '+dt+'.\nRemaining balance: TZS '+fmt(bal)+'.\n\n_For reference only - please confirm with Winner Paints accounts office._\n\nAsante sana / Thank you.';const num=waNum(c.mobile);window.open('https://wa.me/'+(num||'')+'?text='+encodeURIComponent(msg),'_blank');}}
 async function sendStatement(name){let doc;try{doc=makeStatementPDF(name);}catch(e){alert('PDF error: '+(e.message||e));return;}const fn='Statement - '+name.replace(/[^A-Za-z0-9 ]/g,'')+'.pdf';try{const file=new File([doc.output('blob')],fn,{type:'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Statement - '+name});return;}}catch(e){if(e&&e.name==='AbortError')return;}savePDF(doc,fn);}
@@ -705,10 +722,13 @@ function renderPrices(){const box=$('plist');if(!box)return;const f=norm($('pfil
 /* ---------------- order history / my sales ---------------- */
 function recordOrder(){const no=orderNo();if(orders.some(o=>o.no===no))return;orders.push({no,date:$('odate').value||todayISO(),salesman:salesman||'(unnamed)',customer:$('cust').value.trim(),loc:$('loc').value.trim(),type:orderType,total:totals().gross,items:order.map(l=>({name:l.name,qty:l.qty,amt:l.qty*l.rate}))});saveOrders();}
 function mineFilter(o){const me=(salesman||'').toLowerCase();return !me?true:(o.salesman||'').toLowerCase()===me;}
-function renderMySales(){$('sman2').value=salesman;setWho();const mine=orders.filter(mineFilter).slice().sort((a,b)=>(b.no).localeCompare(a.no));const t=todayISO();const todayO=mine.filter(o=>o.date===t);const ordered=mine.reduce((s,o)=>s+o.total,0);let supplied=0;mine.forEach(o=>{const f=orderStatus(o);supplied+=(f.status==='Full'?o.total:(f.status==='Partial'?(f.supplied||0):0));});$('msToday').textContent='TZS '+fmt(todayO.reduce((s,o)=>s+o.total,0));$('msTodayN').textContent=todayO.length+' orders today';$('msAll').textContent='TZS '+fmt(ordered);$('msAllN').textContent=mine.length+' orders total';$('msSupplied').textContent='TZS '+fmt(supplied);$('msOst').textContent='TZS '+fmt(totalOutstanding());const box=$('msList');box.innerHTML='';if(!mine.length){box.innerHTML='<div class="empty">No orders yet. Orders you send are tracked here automatically.</div>';return;}mine.slice(0,100).forEach(o=>{const f=orderStatus(o);const badge=f.status==='Full'?'<span class="bdg full">&#10003; Supplied in full</span>':(f.status==='Partial'?'<span class="bdg part">&#9679; Partial'+(f.supplied?(' ('+fmt(f.supplied)+' of '+fmt(o.total)+')'):'')+'</span>':'<span class="bdg pend">&#8987; Pending</span>');const row=document.createElement('div');row.className='line';row.innerHTML='<div class="ln"><b>'+(o.customer||'-')+'</b><div class="meta">'+o.date+' &middot; '+o.type+' &middot; '+o.no+'</div><div style="margin-top:5px">'+badge+'</div></div><div style="font-weight:800;color:var(--navy)">'+fmt(o.total)+'</div>';box.appendChild(row);});}
+function renderMySales(){$('sman2').value=salesman;$('tgt').value=target||'';setWho();const mine=orders.filter(mineFilter).slice().sort((a,b)=>(b.no).localeCompare(a.no));const t=todayISO();const ym=t.slice(0,7);const todayO=mine.filter(o=>o.date===t);const monthAmt=mine.filter(o=>(o.date||'').slice(0,7)===ym).reduce((s,o)=>s+o.total,0);const ordered=mine.reduce((s,o)=>s+o.total,0);let supplied=0;mine.forEach(o=>{const f=orderStatus(o);supplied+=(f.status==='Full'?o.total:(f.status==='Partial'?(f.supplied||0):0));});$('msMonth').textContent='TZS '+fmt(monthAmt);$('msTarget').textContent='TZS '+fmt(target);var _pct=target>0?Math.min(100,Math.round(monthAmt/target*100)):0;$('msBar').style.width=_pct+'%';$('msPct').textContent=target>0?(_pct+'% of target - '+(monthAmt>=target?'target achieved!':('TZS '+fmt(Math.max(0,target-monthAmt))+' to go'))):'Set a monthly target above to track progress';$('msToday').textContent='TZS '+fmt(todayO.reduce((s,o)=>s+o.total,0));$('msTodayN').textContent=todayO.length+' orders today';$('msAll').textContent='TZS '+fmt(ordered);$('msAllN').textContent=mine.length+' orders total';$('msSupplied').textContent='TZS '+fmt(supplied);$('msOst').textContent='TZS '+fmt(totalOutstanding());const box=$('msList');box.innerHTML='';if(!mine.length){box.innerHTML='<div class="empty">No orders yet. Orders you send are tracked here automatically.</div>';return;}mine.slice(0,100).forEach(o=>{const f=orderStatus(o);const badge=f.status==='Full'?'<span class="bdg full">&#10003; Supplied in full</span>':(f.status==='Partial'?'<span class="bdg part">&#9679; Partial'+(f.supplied?(' ('+fmt(f.supplied)+' of '+fmt(o.total)+')'):'')+'</span>':'<span class="bdg pend">&#8987; Pending</span>');const row=document.createElement('div');row.className='line';row.innerHTML='<div class="ln"><b>'+(o.customer||'-')+'</b><div class="meta">'+o.date+' &middot; '+o.type+' &middot; '+o.no+'</div><div style="margin-top:5px">'+badge+'</div></div><div style="text-align:right"><div style="font-weight:800;color:var(--navy)">'+fmt(o.total)+'</div><div class="x" style="font-size:18px;margin-top:4px">&times;</div></div>';row.querySelector('.x').onclick=()=>deleteOrder(o.no);box.appendChild(row);});}
 function importFulfil(txt){const lines=txt.split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return 0;const head=parseCsvLine(lines[0]).map(h=>h.toLowerCase());const idx=n=>head.findIndex(h=>h.includes(n));const iNo=idx('order')>=0?idx('order'):(idx('ref')>=0?idx('ref'):idx('no'));const iSt=idx('status');const iSup=idx('supplied')>=0?idx('supplied'):(idx('delivered')>=0?idx('delivered'):idx('invoiced'));const iNote=idx('note');let n=0;for(let r=1;r<lines.length;r++){const row=parseCsvLine(lines[r]);const no=(iNo>=0?row[iNo]:row[0])||'';if(!no||no.toLowerCase()==='total')continue;const rec={};if(iSt>=0&&row[iSt])rec.status=row[iSt].trim();if(iSup>=0&&row[iSup]!=null&&row[iSup]!=='')rec.supplied=parseFloat((row[iSup]||'').replace(/[^\d.-]/g,''))||0;if(iNote>=0&&row[iNote])rec.note=row[iNote];fulfil[no.toUpperCase().trim()]=rec;n++;}saveFulfil();return n;}
 function switchSalesman(){if(!confirm('Switch salesman? This clears the name on this device (your recorded orders stay).'))return;salesman='';LS.setItem('svl_salesman','');$('sman').value='';$('sman2').value='';setWho();renderMySales();}
 
+function totalPayments(){let t=0;Object.keys(ledger).forEach(k=>{t+=entriesOf(k).filter(e=>e.type==='payment').reduce((s,e)=>s+Number(e.amount),0);});return t;}
+function deleteOrder(no){if(!confirm('Delete order '+no+'? This also removes its credit entry from the customer account.'))return;orders=orders.filter(o=>o.no!==no);saveOrders();Object.keys(ledger).forEach(k=>{ledger[k]=ledger[k].filter(e=>e.ref!==no);if(!ledger[k].length)delete ledger[k];});saveLedger();renderMySales();}
+function clearPractice(){if(!confirm('Clear ALL practice data on this device? Deletes your orders, recorded payments and outstanding. Customers, prices and your name are kept.'))return;orders=[];ledger={};fulfil={};order=[];currentOrderNo=null;saveOrders();saveLedger();saveFulfil();saveDraft();renderOrder();renderMySales();alert('Practice data cleared.');}
 /* ---------------- nav ---------------- */
 function showView(v){['order','mysales','collections','prices'].forEach(x=>{$('view-'+x).style.display=(x===v?'':'none');$('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});if(v==='prices')renderPrices();if(v==='collections')renderCollections();if(v==='mysales')renderMySales();}
 function setWho(){$('who').textContent=salesman?('Hi, '+salesman):'';}
@@ -726,6 +746,8 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('sman').addEventListener('input',()=>{salesman=$('sman').value.trim();LS.setItem('svl_salesman',salesman);$('sman2').value=salesman;setWho();});
   $('sman2').addEventListener('input',()=>{salesman=$('sman2').value.trim();LS.setItem('svl_salesman',salesman);$('sman').value=salesman;setWho();});
   $('switchSm').onclick=switchSalesman;
+  $('tgt').addEventListener('input',()=>{target=parseFloat($('tgt').value)||0;LS.setItem('svl_target',String(target));renderMySales();});
+  $('clrData').onclick=clearPractice;
   $('cust').addEventListener('input',fillCust);
   $('search').addEventListener('input',renderResults);
   $('addbtn').onclick=addLine;
