@@ -178,6 +178,8 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
     <input id="stmtCust" list="custlist" placeholder="Type / pick customer" autocomplete="off"/>
     <div class="row2" style="margin-top:9px"><div><button class="btn sec" id="btnRecordPay">Record payment</button></div><div><button class="btn" id="btnStmt">Customer statement</button></div></div>
     <div class="hint">Record a payment against any customer, or export their statement (marked "for reference only").</div>
+    <button class="btn ghost" id="impCustBtn" style="margin-top:9px">Import customers (name, TIN, VRN, location, mobile)</button>
+    <input id="impCustFile" type="file" accept=".csv,.txt" style="display:none"/>
   </div>
   <div class="card">
     <h2>Customers with balance</h2>
@@ -189,8 +191,11 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
 <div id="view-prices" class="wrap" style="display:none">
   <div class="card">
     <h2>Price list</h2>
-    <div class="hint">Prices are VAT-inclusive and remembered as you use items. Edit any rate here.</div>
-    <input id="pfilter" placeholder="filter item" style="margin-top:8px"/>
+    <div class="hint">Net (VAT-exclusive) prices. Order rates auto-fill from this list; VAT 18% is added on the order. Import your full price list, or edit any rate here.</div>
+    <div class="row2" style="margin-top:9px"><div><button class="btn sec" id="impPriceBtn">Import price list</button></div><div><button class="btn ghost" id="expPriceBtn">Export prices</button></div></div>
+    <input id="impPriceFile" type="file" accept=".csv,.txt" style="display:none"/>
+    <div class="hint" style="margin-top:6px">CSV columns: <b>Item, Price</b> (item name must match the catalogue).</div>
+    <input id="pfilter" placeholder="filter item" style="margin-top:10px"/>
     <div id="plist" style="margin-top:8px"></div>
   </div>
 </div>
@@ -648,6 +653,11 @@ function waNum(m){let d=(m||'').replace(/[^\d]/g,'');if(!d)return'';if(d.startsW
 function norm(s){return (s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
 
 /* ---------------- customers ---------------- */
+function dl(name,content){try{const b=new Blob([content],{type:'text/csv'});const u=URL.createObjectURL(b);const link=document.createElement('a');link.href=u;link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);}catch(e){alert('Export failed: '+(e.message||e));}}
+function upsertCurrentCust(){const c=$('cust').value.trim();if(!c)return;let ex=custByName(c);if(!ex){ex={name:c};customers.push(ex);}ex.tin=$('tin').value.trim()||ex.tin||'';ex.vrn=$('vrn').value.trim()||ex.vrn||'';ex.loc=$('loc').value.trim()||ex.loc||'';ex.mobile=$('mob').value.trim()||ex.mobile||'';saveCust();initCust();}
+function importPrices(txt){const lines=txt.split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return 0;const first=parseCsvLine(lines[0]).map(x=>x.toLowerCase());const hasHdr=first.some(x=>/item|name|product|price|rate/.test(x));let iN=0,iP=1,start=0;if(hasHdr){const idx=n=>first.findIndex(h=>h.includes(n));iN=idx('item');if(iN<0)iN=idx('product');if(iN<0)iN=idx('name');iP=idx('price');if(iP<0)iP=idx('rate');if(iN<0)iN=0;if(iP<0)iP=1;start=1;}let n=0;for(let r=start;r<lines.length;r++){const row=parseCsvLine(lines[r]);const nm=(row[iN]||'').trim();const pv=parseFloat((row[iP]||'').replace(/[^\d.-]/g,''));if(nm&&!isNaN(pv)&&pv>=0){prices[nm]=pv;n++;}}savePrices();return n;}
+function exportPrices(){let out='Item,Price\n';Object.keys(prices).sort().forEach(k=>{out+='"'+k.replace(/"/g,'""')+'",'+prices[k]+'\n';});dl('winner_prices.csv',out);}
+function importCustomers(txt){const lines=txt.split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return 0;const head=parseCsvLine(lines[0]).map(h=>h.toLowerCase());const idx=n=>head.findIndex(h=>h.includes(n));const iN=idx('name')>=0?idx('name'):(idx('customer')>=0?idx('customer'):0);const iT=idx('tin');const iV=idx('vrn');const iL=idx('loc')>=0?idx('loc'):idx('location');const iM=idx('mob')>=0?idx('mob'):idx('phone');let n=0;for(let r=1;r<lines.length;r++){const row=parseCsvLine(lines[r]);const nm=(row[iN]||'').trim();if(!nm||nm.toLowerCase()==='total')continue;let ex=custByName(nm);if(!ex){ex={name:nm};customers.push(ex);}if(iT>=0&&row[iT])ex.tin=row[iT].trim();if(iV>=0&&row[iV])ex.vrn=row[iV].trim();if(iL>=0&&row[iL])ex.loc=row[iL].trim();if(iM>=0&&row[iM])ex.mobile=row[iM].trim();n++;}saveCust();initCust();return n;}
 function custByName(n){const k=(n||'').toLowerCase();return customers.find(c=>c.name.toLowerCase()===k);}
 function ensureCust(n){if(!n)return;if(!custByName(n)){customers.push({name:n,tin:'',vrn:'',loc:'',mobile:''});saveCust();initCust();}}
 function initCust(){const dl=$('custlist');if(!dl)return;dl.innerHTML='';customers.slice().sort((a,b)=>a.name.localeCompare(b.name)).forEach(c=>{const o=document.createElement('option');o.value=c.name;dl.appendChild(o);});}
@@ -681,7 +691,7 @@ function addLine(){const n=selected||$('selname').value.trim();const qty=parseFl
 function setType(t){orderType=t;LS.setItem('svl_ordertype',t);$('btnCredit').classList.toggle('on',t==='Credit');$('btnCash').classList.toggle('on',t==='Cash');}
 function orderNo(){if(!currentOrderNo){const d=new Date();const p=x=>(''+x).padStart(2,'0');currentOrderNo='SO-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes());}return currentOrderNo;}
 
-function chk(){if(!$('cust').value.trim()){alert('Enter customer name');return false;}if(!order.length){alert('Add at least one item');return false;}const c=$('cust').value.trim();const ex=custByName(c);if(!ex){customers.push({name:c,tin:$('tin').value,vrn:$('vrn').value,loc:$('loc').value,mobile:$('mob').value});saveCust();initCust();}else{ex.tin=ex.tin||$('tin').value;ex.vrn=ex.vrn||$('vrn').value;ex.loc=ex.loc||$('loc').value;ex.mobile=ex.mobile||$('mob').value;saveCust();}
+function chk(){if(!$('cust').value.trim()){alert('Enter customer name');return false;}if(!order.length){alert('Add at least one item');return false;}const c=$('cust').value.trim();upsertCurrentCust();
   const ck=c.toLowerCase();custprices[ck]=custprices[ck]||{};order.forEach(l=>{custprices[ck][l.name]=l.rate;});saveCustPrices();return true;}
 
 function postCredit(){if(orderType!=='Credit')return;const c=$('cust').value.trim();const no=orderNo();if(entriesOf(c).some(e=>e.ref===no&&e.type==='invoice'))return;addEntry(c,{date:$('odate').value||todayISO(),type:'invoice',ref:no,amount:totals().gross,note:'Credit sale',src:'app'});updateOstNote();}
@@ -752,6 +762,12 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('tgt').addEventListener('input',()=>{target=parseFloat($('tgt').value)||0;LS.setItem('svl_target',String(target));renderMySales();});
   $('clrData').onclick=clearPractice;
   $('cust').addEventListener('input',fillCust);
+  ['tin','vrn','loc','mob'].forEach(id=>$(id).addEventListener('change',upsertCurrentCust));
+  $('impPriceBtn').onclick=()=>$('impPriceFile').click();
+  $('impPriceFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const n=importPrices(String(rd.result));renderPrices();alert('Imported '+n+' prices.');}catch(err){alert('Import error: '+(err.message||err));}};rd.readAsText(f);};
+  $('expPriceBtn').onclick=exportPrices;
+  $('impCustBtn').onclick=()=>$('impCustFile').click();
+  $('impCustFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const n=importCustomers(String(rd.result));initCust();alert('Imported '+n+' customers.');}catch(err){alert('Import error: '+(err.message||err));}};rd.readAsText(f);};
   $('search').addEventListener('input',renderResults);
   $('addbtn').onclick=addLine;
   $('btnCredit').onclick=()=>setType('Credit');
