@@ -47,12 +47,15 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
 .mini{flex:1;border:0;border-radius:9px;padding:9px;font-weight:700;font-size:13px;color:#fff}
 .mini.remind{background:var(--gold);color:#3a2e00}.mini.coll{background:var(--green)}.mini.stmt{background:var(--navy)}
 .bignum{font-size:26px;font-weight:800;color:var(--red)}
+.pending{font-size:13px;color:#8a6d00;background:#fff8e6;border:1px solid #f3e2a6;border-radius:9px;padding:8px 10px;margin-top:9px}
 .warn{display:none;background:#fdecea;color:var(--red);border:1px solid #f5c6c2;border-radius:9px;padding:9px 11px;font-size:12.5px;margin-bottom:9px;line-height:1.35}
 .stats{display:flex;gap:9px}
 .stat{flex:1;background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px;text-align:center}
-.stat .n{font-size:18px;font-weight:800;color:var(--navy);line-height:1.1}
+.stat .n{font-size:17px;font-weight:800;color:var(--navy);line-height:1.1}
 .stat .l{font-size:11px;color:var(--muted);margin-top:4px}
-.stat.ost .n{color:var(--red)}
+.stat.ost .n{color:var(--red)}.stat.sup .n{color:var(--green)}
+.bdg{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px}
+.bdg.full{background:#e6f4ea;color:#1E8449}.bdg.part{background:#fff4d6;color:#8a6d00}.bdg.pend{background:#eef0f4;color:#555}
 </style>
 </head>
 <body>
@@ -65,7 +68,7 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
 </header>
 <div class="tabs">
   <button id="tabOrder" class="on">New Order</button>
-  <button id="tabMysales">My Sales</button>
+  <button id="tabMysales">My Orders</button>
   <button id="tabCollections">Collections</button>
   <button id="tabPrices">Prices</button>
 </div>
@@ -130,8 +133,12 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
       <div class="stat"><div class="n" id="msAll">TZS 0</div><div class="l" id="msAllN">0 orders total</div></div>
     </div>
     <div class="stats" style="margin-top:9px">
-      <div class="stat ost"><div class="n" id="msOst">TZS 0</div><div class="l">Total outstanding (see Collections)</div></div>
+      <div class="stat sup"><div class="n" id="msSupplied">TZS 0</div><div class="l">Supplied (from Tally)</div></div>
+      <div class="stat ost"><div class="n" id="msOst">TZS 0</div><div class="l">Outstanding (see Collections)</div></div>
     </div>
+    <div class="hint">"Ordered" is what you booked; "Supplied" is what was actually dispatched. Import the Tally order-status file to update supplied/pending.</div>
+    <button class="btn sec" id="impStatusBtn" style="margin-top:10px">Import order status (CSV)</button>
+    <input id="impStatusFile" type="file" accept=".csv,.txt" style="display:none"/>
   </div>
   <div class="card">
     <h2>My recent orders</h2>
@@ -141,9 +148,10 @@ input,select{width:100%;padding:10px;border:1px solid #d9d4c6;border-radius:9px;
 
 <div id="view-collections" class="wrap" style="display:none">
   <div class="card">
-    <h2>Total outstanding</h2>
+    <h2>Total outstanding (confirmed)</h2>
     <div class="bignum" id="ostTotal">TZS 0</div>
-    <div class="hint">Builds up from credit orders &amp; collections. Import your Tally outstanding file to make it exact.</div>
+    <div id="ostPending" class="pending" style="display:none"></div>
+    <div class="hint">Confirmed balances come from your Tally import. Field collections are shown as "reported, pending confirmation" until your accounts office confirms them against the bank.</div>
     <button class="btn sec" id="impBtn" style="margin-top:10px">Import outstanding (CSV)</button>
     <input id="impFile" type="file" accept=".csv,.txt" style="display:none"/>
   </div>
@@ -597,6 +605,7 @@ let prices=Object.assign({},SEEDPRICE,JSON.parse(LS.getItem('svl_prices')||'{}')
 let custprices=JSON.parse(LS.getItem('svl_custprices')||'{}');
 let ledger=JSON.parse(LS.getItem('svl_ledger')||'{}');
 let orders=JSON.parse(LS.getItem('svl_orders')||'[]');
+let fulfil=JSON.parse(LS.getItem('svl_fulfil')||'{}');
 let order=JSON.parse(LS.getItem('svl_draft')||'[]');
 let salesman=LS.getItem('svl_salesman')||'';
 let orderType=LS.getItem('svl_ordertype')||'Credit';
@@ -607,6 +616,7 @@ function savePrices(){LS.setItem('svl_prices',JSON.stringify(prices));}
 function saveCustPrices(){LS.setItem('svl_custprices',JSON.stringify(custprices));}
 function saveLedger(){LS.setItem('svl_ledger',JSON.stringify(ledger));}
 function saveOrders(){LS.setItem('svl_orders',JSON.stringify(orders));}
+function saveFulfil(){LS.setItem('svl_fulfil',JSON.stringify(fulfil));}
 function saveDraft(){LS.setItem('svl_draft',JSON.stringify(order));}
 
 function waNum(m){let d=(m||'').replace(/[^\d]/g,'');if(!d)return'';if(d.startsWith('255'))return d;if(d.startsWith('0'))return '255'+d.slice(1);if(d.length===9)return '255'+d;return d;}
@@ -621,10 +631,16 @@ function updateOstNote(){const el=$('ostNote');if(!el)return;const c=$('cust').v
 
 /* ---------------- ledger / outstanding ---------------- */
 function entriesOf(name){return ledger[(name||'').toLowerCase()]||[];}
-function balanceOf(name){return entriesOf(name).reduce((s,e)=>s+(e.type==='payment'?-Number(e.amount):Number(e.amount)),0);}
 function addEntry(name,e){const k=(name||'').toLowerCase();if(!k)return;(ledger[k]=ledger[k]||[]).push(e);saveLedger();}
-function totalOutstanding(){let t=0;customers.forEach(c=>{const b=balanceOf(c.name);if(b>0)t+=b;});Object.keys(ledger).forEach(k=>{if(!custByName(k)){const b=balanceOf(k);if(b>0)t+=b;}});return t;}
-function oldestDays(name){const es=entriesOf(name).filter(e=>e.type!=='payment'&&e.date);if(!es.length)return null;const d=es.map(e=>e.date).sort()[0];const diff=Math.floor((Date.now()-new Date(d).getTime())/86400000);return isNaN(diff)?null:diff;}
+function confirmedBalance(name){return entriesOf(name).filter(e=>e.src==='import').reduce((s,e)=>s+(e.type==='payment'?-Number(e.amount):Number(e.amount)),0);}
+function pendingColl(name){return entriesOf(name).filter(e=>e.src==='app'&&e.type==='payment').reduce((s,e)=>s+Number(e.amount),0);}
+function balanceOf(name){return confirmedBalance(name);}
+function totalOutstanding(){let t=0;const seen=new Set();customers.forEach(c=>{const b=confirmedBalance(c.name);if(b>0)t+=b;seen.add(c.name.toLowerCase());});Object.keys(ledger).forEach(k=>{if(!seen.has(k)){const b=confirmedBalance(k);if(b>0)t+=b;}});return t;}
+function totalPending(){let t=0;Object.keys(ledger).forEach(k=>{t+=pendingColl(k);});return t;}
+function oldestDays(name){const es=entriesOf(name).filter(e=>e.src==='import'&&e.type!=='payment'&&e.date);if(!es.length)return null;const d=es.map(e=>e.date).sort()[0];const diff=Math.floor((Date.now()-new Date(d).getTime())/86400000);return isNaN(diff)?null:diff;}
+function normStatus(s){s=(s||'').toLowerCase();if(/full|complete|deliver/.test(s))return 'Full';if(/partial|part/.test(s))return 'Partial';return 'Pending';}
+function getFulfil(no){return fulfil[(no||'').toUpperCase()]||null;}
+function orderStatus(o){const f=getFulfil(o.no);if(!f)return{status:'Pending',supplied:0,note:''};let st=f.status?normStatus(f.status):null;let sup=(f.supplied!=null&&f.supplied!=='')?Number(f.supplied):null;if(!st){if(sup==null||sup<=0)st='Pending';else if(sup>=o.total-1)st='Full';else st='Partial';}if(sup==null)sup=(st==='Full'?o.total:0);return{status:st,supplied:sup,note:f.note||''};}
 
 /* ---------------- item search ---------------- */
 function searchItems(q){const toks=norm(q).split(' ').filter(Boolean);if(!toks.length)return[];return ITEMS.filter(n=>{const nn=norm(n);return toks.every(t=>nn.includes(t));}).slice(0,25);}
@@ -642,9 +658,8 @@ function orderNo(){if(!currentOrderNo){const d=new Date();const p=x=>(''+x).padS
 
 function chk(){if(!$('cust').value.trim()){alert('Enter customer name');return false;}if(!order.length){alert('Add at least one item');return false;}const c=$('cust').value.trim();const ex=custByName(c);if(!ex){customers.push({name:c,tin:$('tin').value,vrn:$('vrn').value,loc:$('loc').value,mobile:$('mob').value});saveCust();initCust();}else{ex.tin=ex.tin||$('tin').value;ex.vrn=ex.vrn||$('vrn').value;ex.loc=ex.loc||$('loc').value;ex.mobile=ex.mobile||$('mob').value;saveCust();}
   const ck=c.toLowerCase();custprices[ck]=custprices[ck]||{};order.forEach(l=>{custprices[ck][l.name]=l.rate;});saveCustPrices();return true;}
-function postCredit(){if(orderType!=='Credit')return;const c=$('cust').value.trim();const no=orderNo();const es=entriesOf(c);if(es.some(e=>e.ref===no))return;addEntry(c,{date:$('odate').value||todayISO(),type:'invoice',ref:no,amount:totals().gross,note:'Credit sale',src:'app'});updateOstNote();}
 
-function orderText(){let s='*WINNER PAINTS*\n'+COTAG+'\n\n';s+='Sales Order: '+orderNo()+'\n';s+='Date: '+($('odate').value||todayISO())+'\n';s+='Type: '+orderType+' sale\n';s+='Customer: '+($('cust').value||'')+'\n';if($('tin').value)s+='TIN: '+$('tin').value+'\n';if($('vrn').value)s+='VRN: '+$('vrn').value+'\n';if($('loc').value)s+='Loc: '+$('loc').value+'\n';if($('mob').value)s+='Mob: '+$('mob').value+'\n';if($('trans').value)s+='Transporter: '+$('trans').value+'\n';if($('tmob').value)s+='Transporter Mob: '+$('tmob').value+'\n';s+='\n';order.forEach((l,i)=>{s+=(i+1)+'. '+l.name+'  '+l.qty+' x '+fmt(l.rate)+' = '+fmt(l.qty*l.rate)+'\n';});const t=totals();s+='\nTaxable: '+fmt(t.taxable)+'\nVAT 18%: '+fmt(t.vat)+'\n*TOTAL (incl VAT): '+fmt(t.gross)+'/-*';if(orderType==='Credit'){const bal=balanceOf($('cust').value.trim());if(bal>0.005)s+='\nAccount balance after this: TZS '+fmt(bal);}s+='\nSalesman: '+salesman;return s;}
+function orderText(){let s='*WINNER PAINTS*\n'+COTAG+'\n\n';s+='Sales Order: '+orderNo()+'\n';s+='Date: '+($('odate').value||todayISO())+'\n';s+='Type: '+orderType+' sale\n';s+='Customer: '+($('cust').value||'')+'\n';if($('tin').value)s+='TIN: '+$('tin').value+'\n';if($('vrn').value)s+='VRN: '+$('vrn').value+'\n';if($('loc').value)s+='Loc: '+$('loc').value+'\n';if($('mob').value)s+='Mob: '+$('mob').value+'\n';if($('trans').value)s+='Transporter: '+$('trans').value+'\n';if($('tmob').value)s+='Transporter Mob: '+$('tmob').value+'\n';s+='\n';order.forEach((l,i)=>{s+=(i+1)+'. '+l.name+'  '+l.qty+' x '+fmt(l.rate)+' = '+fmt(l.qty*l.rate)+'\n';});const t=totals();s+='\nTaxable: '+fmt(t.taxable)+'\nVAT 18%: '+fmt(t.vat)+'\n*TOTAL (incl VAT): '+fmt(t.gross)+'/-*';if(orderType==='Credit'){const bal=balanceOf($('cust').value.trim());if(bal>0.005)s+='\nCurrent account balance: TZS '+fmt(bal);}s+='\nSalesman: '+salesman;return s;}
 
 /* ---------------- PDF helpers ---------------- */
 function pdfHeader(doc,title){const W=doc.internal.pageSize.getWidth();try{doc.addImage(LOGO,'PNG',14,10,33,22.7);}catch(e){}doc.setFont('helvetica','bold');doc.setTextColor(22,48,107);doc.setFontSize(18);doc.text('WINNER PAINTS',50,20);doc.setFont('helvetica','italic');doc.setFontSize(9);doc.setTextColor(214,158,46);doc.text(COTAG,50,26);doc.setDrawColor(242,169,0);doc.setLineWidth(1.1);doc.line(14,35,W-14,35);doc.setTextColor(22,48,107);doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text(title,14,43);doc.setTextColor(30,30,30);return 50;}
@@ -655,14 +670,14 @@ function makeOrderPDF(){const doc=newDoc();const W=doc.internal.pageSize.getWidt
   const body=order.map((l,i)=>[i+1,l.name,l.qty,fmt(l.rate),fmt(l.qty*l.rate)]);const t=totals();doc.autoTable({startY:y+2,head:[['#','Item','Qty','Rate','Amount (TZS)']],body,styles:{fontSize:9,cellPadding:1.6},headStyles:{fillColor:[22,48,107],textColor:255},columnStyles:{0:{cellWidth:10},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'}},margin:{left:14,right:14}});let fy=doc.lastAutoTable.finalY+6;const rt=(k,v,b)=>{doc.setFont('helvetica',b?'bold':'normal');doc.text(k,W-70,fy);doc.text(v,W-14,fy,{align:'right'});fy+=5.5;};rt('Taxable',fmt(t.taxable));rt('VAT 18%',fmt(t.vat));rt('TOTAL (incl VAT)',fmt(t.gross),true);fy+=3;doc.setFont('helvetica','italic');doc.setFontSize(8);doc.setTextColor(110,110,110);doc.text((orderType==='Cash'?'Cash sale. ':'Credit sale. ')+'Prices VAT-inclusive. Field sales order - not a tax invoice.',14,fy);return doc;}
 
 /* ---------------- statement ---------------- */
-function statementRows(name){const es=entriesOf(name).slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''));let bal=0;return es.map(e=>{const deb=e.type==='payment'?0:Number(e.amount);const cr=e.type==='payment'?Number(e.amount):0;bal+=deb-cr;return{date:e.date||'',ref:e.ref||'',desc:e.note||(e.type==='payment'?'Payment received':(e.type==='opening'?'Opening balance':'Invoice')),deb,cr,bal};});}
+function statementRows(name){const es=entriesOf(name).filter(e=>e.src==='import').slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''));let bal=0;return es.map(e=>{const deb=e.type==='payment'?0:Number(e.amount);const cr=e.type==='payment'?Number(e.amount):0;bal+=deb-cr;return{date:e.date||'',ref:e.ref||'',desc:e.note||(e.type==='payment'?'Payment received':(e.type==='opening'?'Opening balance':'Invoice')),deb,cr,bal};});}
 function makeStatementPDF(name){const doc=newDoc();const W=doc.internal.pageSize.getWidth();let y=pdfHeader(doc,'STATEMENT OF ACCOUNT');const c=custByName(name)||{name};doc.setFontSize(10);doc.setFont('helvetica','bold');doc.text('Customer: '+name,14,y);doc.setFont('helvetica','normal');y+=5;if(c.tin)y=(doc.text('TIN: '+c.tin,14,y),y+5);if(c.loc)y=(doc.text('Location: '+c.loc,14,y),y+5);doc.text('Date: '+todayISO(),W-14,50,{align:'right'});const rows=statementRows(name);const body=rows.map(r=>[r.date,r.ref,r.desc,r.deb?fmt(r.deb):'',r.cr?fmt(r.cr):'',fmt(r.bal)]);doc.autoTable({startY:y+2,head:[['Date','Ref','Description','Debit','Credit','Balance']],body,styles:{fontSize:8.5,cellPadding:1.5},headStyles:{fillColor:[22,48,107],textColor:255},columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}},margin:{left:14,right:14}});let fy=doc.lastAutoTable.finalY+7;const bal=balanceOf(name);doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(192,57,43);doc.text('Closing balance due: TZS '+fmt(bal),W-14,fy,{align:'right'});doc.setTextColor(30,30,30);return doc;}
 
 /* ---------------- collections view ---------------- */
 function outstandingList(){const names=new Set();customers.forEach(c=>names.add(c.name));Object.keys(ledger).forEach(k=>{if(!custByName(k))names.add(k);});const arr=[];names.forEach(n=>{const b=balanceOf(n);if(b>0.005)arr.push({name:n,bal:b,days:oldestDays(n)});});arr.sort((a,b)=>b.bal-a.bal);return arr;}
-function renderCollections(){$('ostTotal').textContent='TZS '+fmt(totalOutstanding());const f=norm($('ostFilter').value);const box=$('ostList');box.innerHTML='';const list=outstandingList().filter(x=>!f||norm(x.name).includes(f));if(!list.length){box.innerHTML='<div class="empty">No outstanding balances. Import your Tally outstanding file, or credit orders will build it up.</div>';return;}list.forEach(x=>{const c=custByName(x.name)||{};const over=x.days!=null?(' &middot; '+x.days+' days'):'';const row=document.createElement('div');row.className='ost';row.innerHTML='<div class="osth"><div><b>'+x.name+'</b><div class="meta">'+(c.loc||'')+over+'</div></div><div class="bal">TZS '+fmt(x.bal)+'</div></div><div class="acts"><button class="mini remind">Remind</button><button class="mini coll">Collect</button><button class="mini stmt">Statement</button></div>';row.querySelector('.remind').onclick=()=>remind(x.name);row.querySelector('.coll').onclick=()=>collect(x.name);row.querySelector('.stmt').onclick=()=>sendStatement(x.name);box.appendChild(row);});}
+function renderCollections(){$('ostTotal').textContent='TZS '+fmt(totalOutstanding());const tp=totalPending();const pe=$('ostPending');if(pe){if(tp>0.005){pe.style.display='';pe.innerHTML='&#9203; Reported collections pending confirmation: <b>TZS '+fmt(tp)+'</b>';}else{pe.style.display='none';}}const f=norm($('ostFilter').value);const box=$('ostList');box.innerHTML='';const list=outstandingList().filter(x=>!f||norm(x.name).includes(f));if(!list.length){box.innerHTML='<div class="empty">No confirmed outstanding. Import your Tally outstanding file to load balances.</div>';return;}list.forEach(x=>{const c=custByName(x.name)||{};const over=x.days!=null?(' &middot; '+x.days+' days'):'';const pend=pendingColl(x.name);const prow=pend>0.005?'<div class="meta" style="color:#8a6d00">Reported pending: TZS '+fmt(pend)+'</div>':'';const row=document.createElement('div');row.className='ost';row.innerHTML='<div class="osth"><div><b>'+x.name+'</b><div class="meta">'+(c.loc||'')+over+'</div>'+prow+'</div><div class="bal">TZS '+fmt(x.bal)+'</div></div><div class="acts"><button class="mini remind">Remind</button><button class="mini coll">Collect</button><button class="mini stmt">Statement</button></div>';row.querySelector('.remind').onclick=()=>remind(x.name);row.querySelector('.coll').onclick=()=>collect(x.name);row.querySelector('.stmt').onclick=()=>sendStatement(x.name);box.appendChild(row);});}
 function remind(name){const c=custByName(name)||{};const bal=balanceOf(name);const msg='*WINNER PAINTS* - Payment Reminder\n'+COTAG+'\n\nDear '+name+',\nOur records show an outstanding balance of *TZS '+fmt(bal)+'* on your account with Winner Paints.\nKindly arrange payment at your earliest convenience.\n\nAsante sana / Thank you.';const num=waNum(c.mobile);const url='https://wa.me/'+(num?num:'')+'?text='+encodeURIComponent(msg);window.open(url,'_blank');}
-function collect(name){const amt=parseFloat((prompt('Record collection from '+name+'\nAmount received (TZS):','')||'').replace(/[^\d.]/g,''));if(!(amt>0))return;addEntry(name,{date:todayISO(),type:'payment',ref:'RCPT-'+Date.now().toString().slice(-6),amount:amt,note:'Collection',src:'app'});renderCollections();updateOstNote();const c=custByName(name)||{};if(confirm('Collection of TZS '+fmt(amt)+' recorded.\nSend a WhatsApp receipt to '+name+'?')){const bal=balanceOf(name);const msg='*WINNER PAINTS* - Payment Receipt\n\nDear '+name+',\nWe acknowledge receipt of *TZS '+fmt(amt)+'*.\nRemaining balance: TZS '+fmt(bal)+'.\n\nAsante sana / Thank you.';const num=waNum(c.mobile);window.open('https://wa.me/'+(num||'')+'?text='+encodeURIComponent(msg),'_blank');}}
+function collect(name){const amt=parseFloat((prompt('Record collection from '+name+'\nAmount received (TZS):','')||'').replace(/[^\d.]/g,''));if(!(amt>0))return;let method=((prompt('Payment method? (Cash / M-Pesa / Cheque / Bank)','M-Pesa')||'').trim())||'Cash';let ref=(prompt('Reference (M-Pesa code / cheque no / deposit slip) - optional:','')||'').trim();addEntry(name,{date:todayISO(),type:'payment',ref:ref||('RCPT-'+Date.now().toString().slice(-6)),amount:amt,method,note:'Reported collection ('+method+')',src:'app',status:'reported'});renderCollections();updateOstNote();const c=custByName(name)||{};if(confirm('TZS '+fmt(amt)+' ('+method+') recorded as REPORTED - pending confirmation by accounts.\nSend a WhatsApp acknowledgement to '+name+'?')){const msg='*WINNER PAINTS* - Payment Acknowledgement\n\nDear '+name+',\nWe acknowledge receipt of *TZS '+fmt(amt)+'* via '+method+(ref?(' (Ref: '+ref+')'):'')+'.\nThis will reflect on your account once confirmed by our accounts office.\n\nAsante sana / Thank you.';const num=waNum(c.mobile);window.open('https://wa.me/'+(num||'')+'?text='+encodeURIComponent(msg),'_blank');}}
 async function sendStatement(name){let doc;try{doc=makeStatementPDF(name);}catch(e){alert('PDF error: '+(e.message||e));return;}const fn='Statement - '+name.replace(/[^A-Za-z0-9 ]/g,'')+'.pdf';try{const file=new File([doc.output('blob')],fn,{type:'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Statement - '+name});return;}}catch(e){if(e&&e.name==='AbortError')return;}savePDF(doc,fn);}
 
 /* ---------------- import outstanding ---------------- */
@@ -682,9 +697,10 @@ function renderPrices(){const box=$('plist');if(!box)return;const f=norm($('pfil
 
 
 /* ---------------- order history / my sales ---------------- */
-function recordOrder(){const no=orderNo();if(orders.some(o=>o.no===no))return;orders.push({no,date:$('odate').value||todayISO(),salesman:salesman||'(unnamed)',customer:$('cust').value.trim(),loc:$('loc').value.trim(),type:orderType,total:totals().gross});saveOrders();}
+function recordOrder(){const no=orderNo();if(orders.some(o=>o.no===no))return;orders.push({no,date:$('odate').value||todayISO(),salesman:salesman||'(unnamed)',customer:$('cust').value.trim(),loc:$('loc').value.trim(),type:orderType,total:totals().gross,items:order.map(l=>({name:l.name,qty:l.qty,amt:l.qty*l.rate}))});saveOrders();}
 function mineFilter(o){const me=(salesman||'').toLowerCase();return !me?true:(o.salesman||'').toLowerCase()===me;}
-function renderMySales(){$('sman2').value=salesman;setWho();const mine=orders.filter(mineFilter).slice().sort((a,b)=>(b.no).localeCompare(a.no));const t=todayISO();const todayAmt=mine.filter(o=>o.date===t).reduce((s,o)=>s+o.total,0);const allAmt=mine.reduce((s,o)=>s+o.total,0);$('msToday').textContent='TZS '+fmt(todayAmt);$('msTodayN').textContent=mine.filter(o=>o.date===t).length+' orders today';$('msAll').textContent='TZS '+fmt(allAmt);$('msAllN').textContent=mine.length+' orders total';$('msOst').textContent='TZS '+fmt(totalOutstanding());const box=$('msList');box.innerHTML='';if(!mine.length){box.innerHTML='<div class="empty">No orders yet. Orders you send are tracked here automatically.</div>';return;}mine.slice(0,100).forEach(o=>{const row=document.createElement('div');row.className='line';row.innerHTML='<div class="ln"><b>'+(o.customer||'-')+'</b><div class="meta">'+o.date+' &middot; '+o.type+' &middot; '+o.no+'</div></div><div style="font-weight:800;color:var(--navy)">'+fmt(o.total)+'</div>';box.appendChild(row);});}
+function renderMySales(){$('sman2').value=salesman;setWho();const mine=orders.filter(mineFilter).slice().sort((a,b)=>(b.no).localeCompare(a.no));const t=todayISO();const todayO=mine.filter(o=>o.date===t);const ordered=mine.reduce((s,o)=>s+o.total,0);let supplied=0;mine.forEach(o=>{const f=orderStatus(o);supplied+=(f.status==='Full'?o.total:(f.status==='Partial'?(f.supplied||0):0));});$('msToday').textContent='TZS '+fmt(todayO.reduce((s,o)=>s+o.total,0));$('msTodayN').textContent=todayO.length+' orders today';$('msAll').textContent='TZS '+fmt(ordered);$('msAllN').textContent=mine.length+' orders total';$('msSupplied').textContent='TZS '+fmt(supplied);$('msOst').textContent='TZS '+fmt(totalOutstanding());const box=$('msList');box.innerHTML='';if(!mine.length){box.innerHTML='<div class="empty">No orders yet. Orders you send are tracked here automatically.</div>';return;}mine.slice(0,100).forEach(o=>{const f=orderStatus(o);const badge=f.status==='Full'?'<span class="bdg full">&#10003; Supplied in full</span>':(f.status==='Partial'?'<span class="bdg part">&#9679; Partial'+(f.supplied?(' ('+fmt(f.supplied)+' of '+fmt(o.total)+')'):'')+'</span>':'<span class="bdg pend">&#8987; Pending</span>');const row=document.createElement('div');row.className='line';row.innerHTML='<div class="ln"><b>'+(o.customer||'-')+'</b><div class="meta">'+o.date+' &middot; '+o.type+' &middot; '+o.no+'</div><div style="margin-top:5px">'+badge+'</div></div><div style="font-weight:800;color:var(--navy)">'+fmt(o.total)+'</div>';box.appendChild(row);});}
+function importFulfil(txt){const lines=txt.split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return 0;const head=parseCsvLine(lines[0]).map(h=>h.toLowerCase());const idx=n=>head.findIndex(h=>h.includes(n));const iNo=idx('order')>=0?idx('order'):(idx('ref')>=0?idx('ref'):idx('no'));const iSt=idx('status');const iSup=idx('supplied')>=0?idx('supplied'):(idx('delivered')>=0?idx('delivered'):idx('invoiced'));const iNote=idx('note');let n=0;for(let r=1;r<lines.length;r++){const row=parseCsvLine(lines[r]);const no=(iNo>=0?row[iNo]:row[0])||'';if(!no||no.toLowerCase()==='total')continue;const rec={};if(iSt>=0&&row[iSt])rec.status=row[iSt].trim();if(iSup>=0&&row[iSup]!=null&&row[iSup]!=='')rec.supplied=parseFloat((row[iSup]||'').replace(/[^\d.-]/g,''))||0;if(iNote>=0&&row[iNote])rec.note=row[iNote];fulfil[no.toUpperCase().trim()]=rec;n++;}saveFulfil();return n;}
 function switchSalesman(){if(!confirm('Switch salesman? This clears the name on this device (your recorded orders stay).'))return;salesman='';LS.setItem('svl_salesman','');$('sman').value='';$('sman2').value='';setWho();renderMySales();}
 
 /* ---------------- nav ---------------- */
@@ -716,9 +732,11 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('pfilter').addEventListener('input',renderPrices);
   $('ostFilter').addEventListener('input',renderCollections);
   $('impBtn').onclick=()=>$('impFile').click();
+  $('impStatusBtn').onclick=()=>$('impStatusFile').click();
+  $('impStatusFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const n=importFulfil(String(rd.result));renderMySales();alert('Order status updated for '+n+' orders.');}catch(err){alert('Import error: '+(err.message||err));}};rd.readAsText(f);};
   $('impFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const n=importOutstanding(String(rd.result));renderCollections();alert('Imported outstanding for '+n+' rows.');}catch(err){alert('Import error: '+(err.message||err));}};rd.readAsText(f);};
-  $('pdfBtn').onclick=()=>{if(!chk())return;postCredit();recordOrder();let doc;try{doc=makeOrderPDF();}catch(e){alert('PDF error: '+(e.message||e));return;}savePDF(doc,orderNo()+' - '+($('cust').value||'order')+'.pdf');};
-  $('waBtn').onclick=async()=>{if(!chk())return;postCredit();recordOrder();let doc;try{doc=makeOrderPDF();}catch(e){alert('PDF error: '+(e.message||e));return;}const name=orderNo()+' - '+($('cust').value||'order')+'.pdf';try{const file=new File([doc.output('blob')],name,{type:'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Sales Order',text:orderText()});return;}}catch(e){if(e&&e.name==='AbortError')return;}savePDF(doc,name);try{window.open('https://wa.me/?text='+encodeURIComponent(orderText()),'_blank');}catch(e){}alert('This phone could not attach the PDF to WhatsApp directly, so it has been saved/opened - please attach it in the chat. Open from the Home Screen icon for one-tap sharing.');};
+  $('pdfBtn').onclick=()=>{if(!chk())return;recordOrder();let doc;try{doc=makeOrderPDF();}catch(e){alert('PDF error: '+(e.message||e));return;}savePDF(doc,orderNo()+' - '+($('cust').value||'order')+'.pdf');};
+  $('waBtn').onclick=async()=>{if(!chk())return;recordOrder();let doc;try{doc=makeOrderPDF();}catch(e){alert('PDF error: '+(e.message||e));return;}const name=orderNo()+' - '+($('cust').value||'order')+'.pdf';try{const file=new File([doc.output('blob')],name,{type:'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Sales Order',text:orderText()});return;}}catch(e){if(e&&e.name==='AbortError')return;}savePDF(doc,name);try{window.open('https://wa.me/?text='+encodeURIComponent(orderText()),'_blank');}catch(e){}alert('This phone could not attach the PDF to WhatsApp directly, so it has been saved/opened - please attach it in the chat. Open from the Home Screen icon for one-tap sharing.');};
   $('newBtn').onclick=()=>{if(confirm('Start a new order? This clears the current one.')){order=[];currentOrderNo=null;saveDraft();renderOrder();['cust','tin','vrn','loc','mob','trans','tmob'].forEach(id=>$(id).value='');updateOstNote();}};
 });
 
